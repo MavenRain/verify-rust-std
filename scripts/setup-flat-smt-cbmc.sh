@@ -2,18 +2,24 @@
 set -euo pipefail
 
 # CBMC 6.11's flat SMT encoding reverses arithmetic result and overflow fields.
-# Backport the approved fix from https://github.com/diffblue/cbmc/pull/9145.
-# Keep diagnostic traces opt-in with https://github.com/diffblue/cbmc/pull/9150.
+# Backport the approved fix from https://github.com/diffblue/cbmc/pull/9145
+# (commit e36c27dd2e57ef6ce39c02a382d1c60ff6f4593f).
+# Keep diagnostic traces opt-in with https://github.com/diffblue/cbmc/pull/9150
+# (commit d7caa9d6ff314348a99cb31778e569239ff6dd27).
+# The two commit patches are kept in scripts/. The bytes of a commit patch
+# that GitHub generates can change, and a pinned checksum then stops the build.
 # Kani explicitly requests --trace when generating concrete playback tests.
 # Skip unused loop write-set inference when every loop has an explicit frame.
 # Link CaDiCaL next to MiniSAT. Kani requests --sat-solver cadical by default,
 # and a CBMC without CaDiCaL uses MiniSAT instead.
 release=cbmc-6.11.0
-fix=e36c27dd2e57ef6ce39c02a382d1c60ff6f4593f
-trace_fix=d7caa9d6ff314348a99cb31778e569239ff6dd27
 sat_impl="minisat2;cadical"
 repository_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+overflow_patch="$repository_root/scripts/cbmc-overflow-result-field-order.patch"
+trace_patch="$repository_root/scripts/cbmc-opt-in-traces.patch"
 dfcc_patch="$repository_root/scripts/cbmc-skip-unused-loop-assigns.patch"
+fix=$(shasum -a 256 "$overflow_patch" | awk '{print $1}')
+trace_fix=$(shasum -a 256 "$trace_patch" | awk '{print $1}')
 dfcc_fix=$(shasum -a 256 "$dfcc_patch" | awk '{print $1}')
 revision="$release-$fix-$trace_fix-$dfcc_fix-$sat_impl"
 build_root=${1:-"$repository_root/cbmc_build"}
@@ -42,16 +48,10 @@ work_root=$(mktemp -d "$build_root/work.XXXXXX")
 download "https://api.github.com/repos/diffblue/cbmc/tarball/$release" \
     "$work_root/source.tar.gz" \
     e1e338604c77e040c5a142dd12c6fbb41c43d079588a07d5b0f89b3c57409d0a
-download "https://github.com/diffblue/cbmc/commit/$fix.patch" \
-    "$work_root/overflow.patch" \
-    24824fb1ae03d82d5ae81002e60c933d4d516caa9620759c95da3bf43ee4fbe2
-download "https://github.com/diffblue/cbmc/commit/$trace_fix.patch" \
-    "$work_root/traces.patch" \
-    3446691194b090e199b2e5d9ccbad1687154656530666f1a3526d0b3ae82618e
 mkdir "$work_root/source"
 tar -xzf "$work_root/source.tar.gz" -C "$work_root/source" --strip-components 1
-patch --batch -p1 -d "$work_root/source" < "$work_root/overflow.patch"
-patch --batch -p1 -d "$work_root/source" < "$work_root/traces.patch"
+patch --batch -p1 -d "$work_root/source" < "$overflow_patch"
+patch --batch -p1 -d "$work_root/source" < "$trace_patch"
 patch --batch -p1 -d "$work_root/source" < "$dfcc_patch"
 
 # Keep CBMC's pinned MiniSAT checksum, using Debian's HTTPS endpoint.

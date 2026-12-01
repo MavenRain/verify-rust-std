@@ -1,0 +1,186 @@
+From d7caa9d6ff314348a99cb31778e569239ff6dd27 Mon Sep 17 00:00:00 2001
+From: Michael Tautschnig <tautschn@amazon.com>
+Date: Tue, 4 Aug 2026 09:09:28 +0000
+Subject: [PATCH] Make trace generation opt-in for all user interfaces
+
+The JSON and XML interfaces enabled counterexample-trace generation
+unconditionally, while the plain interface requires --trace. Consumers
+of the structured interfaces that only need property verdicts pay a
+very large cost for traces they discard: for a Kani-generated standard
+library harness with 611 properties, of which 63 are expected-failure
+reachability (cover-style) checks, CBMC with --json-ui spends 296
+seconds wall-clock where the same invocation with the plain interface
+takes 34 seconds. 82% of total CPU time goes to BigInt::as_string via
+integer2binary, serialising ~2 MB of JSON trace - dominated by the
+"binary" fields of constant values - for each expected failure.
+
+Make trace generation opt-in uniformly across the plain, JSON and XML
+interfaces, for both cbmc and jbmc: traces are generated when requested
+explicitly (--trace, --compact-trace, --stack-trace) or when a mode
+whose purpose is trace output is active (--stop-on-fail,
+--graphml-witness, --validate-trace). This is a behavioural change for
+JSON/XML consumers that relied on implicit traces; they need to pass
+--trace (as the plain interface always required). The --cover mode
+already disabled the implicit trace default, so the previous behaviour
+was not even uniform within the structured interfaces.
+
+Regression tests that relied on implicit traces under --xml-ui now pass
+--trace explicitly (xml-trace, xml-trace2, Float24,
+function-return-no-body1); a new test checks both that --json-ui alone
+produces no trace elements and that --json-ui --trace does.
+
+Co-authored-by: Kiro <kiro-agent@users.noreply.github.com>
+---
+ jbmc/src/jbmc/jbmc_parse_options.cpp               |  8 +++++---
+ regression/cbmc/Float24/test.desc                  |  2 +-
+ regression/cbmc/function-return-no-body1/test.desc |  2 +-
+ regression/cbmc/json-ui-trace-opt-in/main.c        |  6 ++++++
+ regression/cbmc/json-ui-trace-opt-in/test.desc     | 12 ++++++++++++
+ regression/cbmc/json-ui-trace-opt-in/trace.desc    | 11 +++++++++++
+ regression/cbmc/xml-trace/test.desc                |  2 +-
+ regression/cbmc/xml-trace2/test.desc               |  2 +-
+ src/cbmc/cbmc_parse_options.cpp                    | 10 +++++++---
+ 9 files changed, 45 insertions(+), 10 deletions(-)
+ create mode 100644 regression/cbmc/json-ui-trace-opt-in/main.c
+ create mode 100644 regression/cbmc/json-ui-trace-opt-in/test.desc
+ create mode 100644 regression/cbmc/json-ui-trace-opt-in/trace.desc
+
+diff --git a/jbmc/src/jbmc/jbmc_parse_options.cpp b/jbmc/src/jbmc/jbmc_parse_options.cpp
+index 7ed4105af631..ed12c5f08d48 100644
+--- a/jbmc/src/jbmc/jbmc_parse_options.cpp
++++ b/jbmc/src/jbmc/jbmc_parse_options.cpp
+@@ -165,11 +165,13 @@ void jbmc_parse_optionst::get_command_line_options(optionst &options)
+      cmdline.isset("outfile"))
+     options.set_option("stop-on-fail", true);
+ 
++  // Trace generation is opt-in, consistently across the plain, JSON and XML
++  // interfaces: it is enabled by an explicit trace option, or by modes whose
++  // purpose is to produce a trace (--stop-on-fail, --graphml-witness,
++  // --validate-trace).
+   if(
+     cmdline.isset("trace") || cmdline.isset("compact-trace") ||
+-    cmdline.isset("stack-trace") || cmdline.isset("stop-on-fail") ||
+-    (ui_message_handler.get_ui() != ui_message_handlert::uit::PLAIN &&
+-     !cmdline.isset("cover")))
++    cmdline.isset("stack-trace") || cmdline.isset("stop-on-fail"))
+   {
+     options.set_option("trace", true);
+   }
+diff --git a/regression/cbmc/Float24/test.desc b/regression/cbmc/Float24/test.desc
+index d0169afacccf..588422971507 100644
+--- a/regression/cbmc/Float24/test.desc
++++ b/regression/cbmc/Float24/test.desc
+@@ -1,6 +1,6 @@
+ CORE no-new-smt
+ main.i
+---win32 --xml-ui
++--win32 --xml-ui --trace
+ ^EXIT=10$
+ ^SIGNAL=0$
+ VERIFICATION FAILED
+diff --git a/regression/cbmc/function-return-no-body1/test.desc b/regression/cbmc/function-return-no-body1/test.desc
+index 17f1370937f1..e2efddbacde1 100644
+--- a/regression/cbmc/function-return-no-body1/test.desc
++++ b/regression/cbmc/function-return-no-body1/test.desc
+@@ -1,6 +1,6 @@
+ CORE
+ main.c
+---xml-ui
++--xml-ui --trace
+ activate-multi-line-match
+ ^EXIT=10$
+ ^SIGNAL=0$
+diff --git a/regression/cbmc/json-ui-trace-opt-in/main.c b/regression/cbmc/json-ui-trace-opt-in/main.c
+new file mode 100644
+index 000000000000..221720ea564d
+--- /dev/null
++++ b/regression/cbmc/json-ui-trace-opt-in/main.c
+@@ -0,0 +1,6 @@
++int main()
++{
++  int x;
++  __CPROVER_assert(x != 42, "should fail with a counterexample");
++  return 0;
++}
+diff --git a/regression/cbmc/json-ui-trace-opt-in/test.desc b/regression/cbmc/json-ui-trace-opt-in/test.desc
+new file mode 100644
+index 000000000000..175bda12835e
+--- /dev/null
++++ b/regression/cbmc/json-ui-trace-opt-in/test.desc
+@@ -0,0 +1,12 @@
++CORE
++main.c
++--json-ui
++^EXIT=10$
++^SIGNAL=0$
++"status": "FAILURE"
++--
++"trace": \[
++--
++Traces are opt-in for all user interfaces: without --trace, the JSON
++interface must not generate counterexample traces for failed properties,
++only their status.
+diff --git a/regression/cbmc/json-ui-trace-opt-in/trace.desc b/regression/cbmc/json-ui-trace-opt-in/trace.desc
+new file mode 100644
+index 000000000000..bb643b5d04ee
+--- /dev/null
++++ b/regression/cbmc/json-ui-trace-opt-in/trace.desc
+@@ -0,0 +1,11 @@
++CORE
++main.c
++--json-ui --trace
++^EXIT=10$
++^SIGNAL=0$
++"status": "FAILURE"
++"trace": \[
++--
++--
++With --trace, the JSON interface generates counterexample traces for failed
++properties.
+diff --git a/regression/cbmc/xml-trace/test.desc b/regression/cbmc/xml-trace/test.desc
+index 39e51a05713e..431479643941 100644
+--- a/regression/cbmc/xml-trace/test.desc
++++ b/regression/cbmc/xml-trace/test.desc
+@@ -1,6 +1,6 @@
+ CORE broken-cprover-smt-backend no-new-smt
+ main.c
+---xml-ui --function test --little-endian
++--xml-ui --trace --function test --little-endian
+ activate-multi-line-match
+ ^EXIT=10$
+ ^SIGNAL=0$
+diff --git a/regression/cbmc/xml-trace2/test.desc b/regression/cbmc/xml-trace2/test.desc
+index ce9def1a8040..4c9200495bcc 100644
+--- a/regression/cbmc/xml-trace2/test.desc
++++ b/regression/cbmc/xml-trace2/test.desc
+@@ -1,6 +1,6 @@
+ CORE no-new-smt
+ main.c
+---xml-ui
++--xml-ui --trace
+ <full_lhs_value( binary="[01]+")?>\{ 14, 0 \}</full_lhs_value>
+ ^EXIT=10$
+ ^SIGNAL=0$
+diff --git a/src/cbmc/cbmc_parse_options.cpp b/src/cbmc/cbmc_parse_options.cpp
+index 680b0e75d97b..c93a5d66613f 100644
+--- a/src/cbmc/cbmc_parse_options.cpp
++++ b/src/cbmc/cbmc_parse_options.cpp
+@@ -304,11 +304,15 @@ void cbmc_parse_optionst::get_command_line_options(optionst &options)
+      cmdline.isset("outfile"))
+     options.set_option("stop-on-fail", true);
+ 
++  // Trace generation is opt-in, consistently across the plain, JSON and XML
++  // interfaces: it is enabled by an explicit trace option, or by modes whose
++  // purpose is to produce a trace (--stop-on-fail, --graphml-witness, see
++  // below). Previously the JSON and XML interfaces generated traces for all
++  // failed properties by default, which is very costly on programs with many
++  // (expected) failures, e.g. cover-style reachability checks.
+   if(
+     cmdline.isset("trace") || cmdline.isset("compact-trace") ||
+-    cmdline.isset("stack-trace") || cmdline.isset("stop-on-fail") ||
+-    (ui_message_handler.get_ui() != ui_message_handlert::uit::PLAIN &&
+-     !cmdline.isset("cover")))
++    cmdline.isset("stack-trace") || cmdline.isset("stop-on-fail"))
+   {
+     options.set_option("trace", true);
+   }

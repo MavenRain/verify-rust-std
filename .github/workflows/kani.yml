@@ -42,6 +42,8 @@ on:
       - 'scripts/kani-explicit-for-counter.patch'
       - 'scripts/setup-flat-smt-cbmc.sh'
       - 'scripts/cbmc-skip-unused-loop-assigns.patch'
+      - 'scripts/cbmc-overflow-result-field-order.patch'
+      - 'scripts/cbmc-opt-in-traces.patch'
       - 'scripts/kani-std-analysis/test_cbmc_loop_assigns.cpp'
       - 'scripts/kani-std-analysis/test_cbmc_loop_assigns.sh'
       - 'scripts/setup-cvc5.sh'
@@ -95,7 +97,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: head/cbmc_build/bin
-          key: cbmc-flat-smt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/scripts/setup-flat-smt-cbmc.sh', 'head/scripts/cbmc-skip-unused-loop-assigns.patch') }}
+          key: cbmc-flat-smt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/scripts/setup-flat-smt-cbmc.sh', 'head/scripts/cbmc-skip-unused-loop-assigns.patch', 'head/scripts/cbmc-overflow-result-field-order.patch', 'head/scripts/cbmc-opt-in-traces.patch') }}
       - name: Install build dependencies
         if: runner.os == 'Linux' && steps.cbmc.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y cmake flex bison
@@ -294,7 +296,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: head/cbmc_build/bin
-          key: cbmc-flat-smt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/scripts/setup-flat-smt-cbmc.sh', 'head/scripts/cbmc-skip-unused-loop-assigns.patch') }}
+          key: cbmc-flat-smt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/scripts/setup-flat-smt-cbmc.sh', 'head/scripts/cbmc-skip-unused-loop-assigns.patch', 'head/scripts/cbmc-overflow-result-field-order.patch', 'head/scripts/cbmc-opt-in-traces.patch') }}
           fail-on-cache-miss: true
 
       - name: Add memory for cached multiplication and Dragon proofs
