@@ -2381,7 +2381,7 @@ pub mod dragon_verify {
     }
 
     // The shift of the top mantissa bits that pick the sub-piece of a piece at exponent
-    // `exp` (1, 2 or 3 bits for 2, 4 or 8 sub-pieces). The mantissa is below 2^bits, with bits
+    // `exp` (1 to 4 bits for 2 to 16 sub-pieces). The mantissa is below 2^bits, with bits
     // as in fixed_k_limb_bound for `exp`:  the bound drops one bit per exponent, so the bits
     // are taken per exponent. The masked bits take each value once for any shift, so the
     // sub-pieces cover the piece;  this shift splits the largest mantissas of `exp`. The shift
@@ -2457,13 +2457,15 @@ pub mod dragon_verify {
     // piece, is the largest;  the shift at the highest exponent (at most LAST) is the smallest.
     macro_rules! check_dragon_scale_fixed_k_harness {
         // A piece split on the top mantissa bits: one module per sub-piece. The list must be
-        // 0..n - 1 in increasing order for n = 2, 4 or 8, or the build fails.
+        // 0..n - 1 in increasing order for n = 2, 4 or 8, or the build fails. A sub-piece
+        // `mN => top => [h0 => 0, h1 => 1]` splits again on the next mantissa bit (or the next
+        // 2 or 3 bits, with the same list rule):  one module per half inside module mN.
         (
             $window:literal,
             $k:expr,
             $exp_lo:literal,
             $exp_mask:expr,
-            [$($m:ident => $top:literal),* $(,)?]
+            [$($m:ident => $top:literal $(=> [$($h:ident => $half:literal),* $(,)?])?),* $(,)?]
         ) => {
             use super::*;
 
@@ -2472,16 +2474,38 @@ pub mod dragon_verify {
 
             $(mod $m {
                 check_dragon_scale_fixed_k_harness!(
-                    $window, $k, $exp_lo, $exp_mask, $top, MANT_TOPS.len() as u64
+                    @sub $window, $k, $exp_lo, $exp_mask, $top, MANT_TOPS.len() as u64
+                    $(, [$($h => $half),*])?
                 );
             })*
+        };
+        // Sub-piece top of n split again in c parts:  part half is sub-piece top * c + half of
+        // n * c, so it takes the shift of n * c sub-pieces and the same checks.
+        (
+            @sub $window:literal, $k:expr, $exp_lo:literal, $exp_mask:expr, $top:literal,
+            $pieces:expr, [$($h:ident => $half:literal),*]
+        ) => {
+            use super::*;
+
+            const HALF_TOPS: &[u8] = &[$($half),*];
+            const _: () = assert!(fixed_k_tops_cover(HALF_TOPS, 0));
+
+            $(mod $h {
+                check_dragon_scale_fixed_k_harness!(
+                    $window, $k, $exp_lo, $exp_mask,
+                    $top * HALF_TOPS.len() as u64 + $half, $pieces * HALF_TOPS.len() as u64
+                );
+            })*
+        };
+        (@sub $window:literal, $k:expr, $exp_lo:literal, $exp_mask:expr, $top:literal, $pieces:expr) => {
+            check_dragon_scale_fixed_k_harness!($window, $k, $exp_lo, $exp_mask, $top, $pieces);
         };
         (
             $window:literal,
             $k:expr,
             $exp_lo:literal,
             $exp_mask:expr
-            $(, $mant_top:literal, $mant_pieces:expr)?
+            $(, $mant_top:expr, $mant_pieces:expr)?
         ) => {
             use super::*;
 
@@ -2599,7 +2623,7 @@ pub mod dragon_verify {
             $name:ident,
             $window:literal,
             $k:expr,
-            [$($piece:ident => $lo:literal $(=> [$($m:ident => $top:literal),* $(,)?])?),* $(,)?]
+            [$($piece:ident => $lo:literal $(=> [$($m:ident => $top:literal $(=> [$($h:ident => $half:literal),* $(,)?])?),* $(,)?])?),* $(,)?]
         ) => {
             mod $name {
                 use super::*;
@@ -2611,7 +2635,7 @@ pub mod dragon_verify {
 
                 $(mod $piece {
                     check_dragon_scale_fixed_k_harness!(
-                        $window, $k, $lo, PIECE_MASK $(, [$($m => $top),*])?
+                        $window, $k, $lo, PIECE_MASK $(, [$($m => $top $(=> [$($h => $half),*])?),*])?
                     );
                 })*
             }
@@ -2629,7 +2653,7 @@ pub mod dragon_verify {
             $window:literal,
             [$(
                 $k_name:ident => $k:expr $(=> [$(
-                    $piece:ident => $lo:literal $(=> [$($m:ident => $top:literal),* $(,)?])?
+                    $piece:ident => $lo:literal $(=> [$($m:ident => $top:literal $(=> [$($h:ident => $half:literal),* $(,)?])?),* $(,)?])?
                 ),* $(,)?])?
             ),* $(,)?]
         ) => {
@@ -2642,7 +2666,7 @@ pub mod dragon_verify {
                 };
 
                 $(check_dragon_scale_fixed_k_pair!(
-                    $k_name, $window, $k $(, [$($piece => $lo $(=> [$($m => $top),*])?),*])?
+                    $k_name, $window, $k $(, [$($piece => $lo $(=> [$($m => $top $(=> [$($h => $half),*])?),*])?),*])?
                 );)*
             }
         };
@@ -3018,7 +3042,14 @@ pub mod dragon_verify {
             k092 => -92 => [
                 e00 => 0,
                 e04 => 4 => [
-                    m0 => 0, m1 => 1, m2 => 2, m3 => 3, m4 => 4, m5 => 5, m6 => 6, m7 => 7,
+                    m0 => 0,
+                    m1 => 1 => [h0 => 0, h1 => 1],
+                    m2 => 2 => [h0 => 0, h1 => 1],
+                    m3 => 3,
+                    m4 => 4 => [h0 => 0, h1 => 1],
+                    m5 => 5 => [h0 => 0, h1 => 1],
+                    m6 => 6 => [h0 => 0, h1 => 1],
+                    m7 => 7,
                 ],
                 e08 => 8, e12 => 12,
             ],

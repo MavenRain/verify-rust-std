@@ -61,6 +61,11 @@ DRAGON_UNPROVED_PIECES = {
 # 330-minute cap on macOS, fork run 40601848963, ruling s96) hit the 180-minute cap;  their
 # 8 sub-pieces fix the top 3 mantissa bits of each exponent, each alone at 180 minutes.
 DRAGON_MANTISSA_SPLITS = {(23, -203, 3): 8, (34, -153, 2): 8, (46, -92, 4): 8}
+# Sub-pieces whose proof splits again in halves on the next mantissa bit (dragon.rs
+# `mN => top => [h0 => 0, h1 => 1]`, group suffix -mN-hH):  (window, K, piece offset) -> the tops.
+# Sub-pieces m1, m2 (fork run 40641313171) and m4, m5, m6 (fork run 46590146984) of e04 of
+# (46, -92) hit the 180-minute cap on macOS (ruling s101);  each half runs alone at 180 minutes.
+DRAGON_MANTISSA_HALVES = {(46, -92, 4): (1, 2, 4, 5, 6)}
 # One CI matrix holds at most 256 jobs:  core, long (generator and cached proofs), and the fixed-K
 # pairs in four:  dragon-a (windows 000..033), dragon-b (034..067), dragon-c (068..097), dragon-d (098..127).
 # The pieces of the split pairs run in two more:  dragon-e (offsets 0..7) and dragon-f (8..15).
@@ -95,11 +100,12 @@ def dragon_fixed_k_harness(window, k):
     return f"{DRAGON}::dragon_scale_fixed_k::w{window:03d}::{'k' if k < 0 else 'p'}{abs(k):03d}::check_scale_shortest"
 
 
-def dragon_fixed_k_piece_harness(window, k, offset, top=None):
+def dragon_fixed_k_piece_harness(window, k, offset, top=None, half=None):
     """The Kani harness of one piece of a split pair:  module eNN (NN = offset) inside the pair module;
-    a sub-piece of a piece split on the mantissa adds module mN (N = top) inside that."""
+    a sub-piece of a piece split on the mantissa adds module mN (N = top) inside that, and a half of a
+    sub-piece split again adds module hH (H = half) inside mN."""
     pair = dragon_fixed_k_harness(window, k).removesuffix("::check_scale_shortest")
-    sub = "" if top is None else f"::m{top}"
+    sub = ("" if top is None else f"::m{top}") + ("" if half is None else f"::h{half}")
     return f"{pair}::e{offset:02d}{sub}::check_scale_shortest"
 
 
@@ -239,15 +245,19 @@ def proof_groups(pointer_width=None):
                             if dragon_matrix_job(window) == job and not in_slow_band(window, k)], 8, 30)
     for pair in DRAGON_SLOW_PAIRS:
         add_fixed_k([pair], 180)
-    # A piece split on the mantissa runs one group per sub-piece (name suffix -mN) in place of its group.
+    # A piece split on the mantissa runs one group per sub-piece (name suffix -mN) in place of its group,
+    # and a sub-piece split again runs one group per half (name suffix -mN-hH) in place of its group.
     for (window, k), offsets in DRAGON_SPLIT_PAIRS.items():
         unproved = DRAGON_UNPROVED_PIECES.get((window, k), ())
         for offset in (offset for offset in offsets if offset not in unproved):
             piece_name = f"dragon-shortest-scaling-fixed-k-{dragon_fixed_k_name(window, k)}-e{offset:02d}"
+            halved = DRAGON_MANTISSA_HALVES.get((window, k, offset), ())
             for top in range(DRAGON_MANTISSA_SPLITS.get((window, k, offset), 0)) or (None,):
-                add(piece_name if top is None else f"{piece_name}-m{top}", "contract",
-                    [dragon_fixed_k_piece_harness(window, k, offset, top)], 180,
-                    matrix_job="dragon-" + "ef"[offset >= 8])
+                for half in (0, 1) if top in halved else (None,):
+                    sub = ("" if top is None else f"-m{top}") + ("" if half is None else f"-h{half}")
+                    add(piece_name + sub, "contract",
+                        [dragon_fixed_k_piece_harness(window, k, offset, top, half)], 180,
+                        matrix_job="dragon-" + "ef"[offset >= 8])
 
     # The index 51 proof (group 29) does not finish on the whole domain, so grisu.rs proves
     # it in two pieces that split on the top bit of v and together cover every input.
