@@ -3,7 +3,7 @@ import re
 import unittest
 
 from flt2dec_harnesses import (
-    DRAGON, DRAGON_MANTISSA_HALVES, DRAGON_MANTISSA_SPLITS, DRAGON_SLOW_BAND, DRAGON_SLOW_PAIRS, DRAGON_SPLIT_PAIRS, DRAGON_UNPROVED_PIECES, MATRIX_JOBS,
+    DRAGON, DRAGON_MANTISSA_HALVES, DRAGON_MANTISSA_QUARTERS, DRAGON_MANTISSA_SPLITS, DRAGON_SLOW_BAND, DRAGON_SLOW_PAIRS, DRAGON_SPLIT_PAIRS, DRAGON_UNPROVED_PIECES, MATRIX_JOBS,
     OPERATING_SYSTEMS, dragon_fixed_k_harness, dragon_fixed_k_piece_harness, dragon_unproved_harnesses,
     dragon_fixed_k_pairs, group_harnesses, proof_groups, proof_matrix, remaining_harnesses,
 )
@@ -85,9 +85,9 @@ class Flt2decHarnessesTests(unittest.TestCase):
 
     def test_complete_disjoint_batches_on_both_platforms(self):
         self.assertEqual(OPERATING_SYSTEMS, ["ubuntu-latest", "macos-latest"])
-        self.assertEqual(len(self.groups), 737)
+        self.assertEqual(len(self.groups), 741)
         self.assertEqual(len({group["name"] for group in self.groups}), len(self.groups))
-        self.assertEqual(sum(len(group["harnesses"]) for group in self.groups), 3724)
+        self.assertEqual(sum(len(group["harnesses"]) for group in self.groups), 3728)
         self.assertEqual(len(set(self.dedicated)), len(self.dedicated))
         for part in MATRIX_JOBS:
             parts = proof_matrix(matrix_job=part)["group"]
@@ -181,7 +181,7 @@ class Flt2decHarnessesTests(unittest.TestCase):
         routed = [(group, int(window), (-1 if sign == "k" else 1) * int(k), piece)
                   for group in groups for harness in group["harnesses"]
                   for window, sign, k, piece in re.findall(
-                      r"::w(\d{3})::([kp])(\d{3})(?:::e(\d{2}(?:::m\d(?:::h\d)?)?))?::check_scale_shortest$", harness)]
+                      r"::w(\d{3})::([kp])(\d{3})(?:::e(\d{2}(?:::m\d(?:::h\d(?:::q\d)?)?)?))?::check_scale_shortest$", harness)]
         self.assertEqual(len(routed), sum(len(group["harnesses"]) for group in groups))
         # A split pair routes once per piece that CI runs (every piece but the unproved ones;  a
         # piece split on the mantissa once per sub-piece), so every pair routes at least once and
@@ -203,10 +203,10 @@ class Flt2decHarnessesTests(unittest.TestCase):
                 self.assertEqual(group["timeout_minutes"], minutes)
                 self.assertLessEqual(len(group["harnesses"]), batch_size)
         self.assertEqual(len(DRAGON_SLOW_PAIRS), 14)
-        self.assertEqual(sum(1 for group in groups if group["timeout_minutes"] == 180), 224)
+        self.assertEqual(sum(1 for group in groups if group["timeout_minutes"] == 180), 228)
         self.assertEqual(sum(1 for group in groups if group["timeout_minutes"] == 60), 3)
         self.assertEqual(tuple(len(proof_matrix(matrix_job=job)["group"])
-                               for job in MATRIX_JOBS[2:]), (109, 97, 81, 81, 94, 108))
+                               for job in MATRIX_JOBS[2:]), (109, 97, 81, 81, 98, 108))
 
     def test_all_float_partitions_and_equivalence_cases_remain(self):
         self.assertIn(
@@ -414,26 +414,33 @@ class Flt2decHarnessesTests(unittest.TestCase):
             piece = (f"dragon-shortest-scaling-fixed-k-{window:03d}-{'k' if k < 0 else 'p'}{abs(k):03d}"
                      f"-e{offset:02d}")
             halved = DRAGON_MANTISSA_HALVES.get((window, k, offset), ())
-            subs = [(top, half) for top in range(count) for half in ((0, 1) if top in halved else (None,))]
+            quartered = DRAGON_MANTISSA_QUARTERS.get((window, k, offset), ())
+            subs = [(top, half, quarter) for top in range(count) for half in ((0, 1) if top in halved else (None,))
+                    for quarter in ((0, 1) if (top, half) in quartered else (None,))]
             with self.subTest(window=window, k=k, offset=offset):
                 self.assertIn(offset, DRAGON_SPLIT_PAIRS[(window, k)])
                 self.assertNotIn(offset, DRAGON_UNPROVED_PIECES.get((window, k), ()))
                 self.assertIn(count, (2, 4, 8))
                 self.assertLessEqual(set(halved), set(range(count)))
+                self.assertLessEqual(set(quartered), {(top, half) for top, half, _ in subs if half is not None})
                 self.assertNotIn(piece, names)
                 self.assertEqual(sorted(name for name in names if name.startswith(piece)),
                                  sorted(f"{piece}-m{top}" + ("" if half is None else f"-h{half}")
-                                        for top, half in subs))
-                for top, half in subs:
-                    group = names[f"{piece}-m{top}" + ("" if half is None else f"-h{half}")]
+                                        + ("" if quarter is None else f"-q{quarter}")
+                                        for top, half, quarter in subs))
+                for top, half, quarter in subs:
+                    group = names[f"{piece}-m{top}" + ("" if half is None else f"-h{half}")
+                                  + ("" if quarter is None else f"-q{quarter}")]
                     self.assertEqual(group["harnesses"],
-                                     [dragon_fixed_k_piece_harness(window, k, offset, top, half)])
+                                     [dragon_fixed_k_piece_harness(window, k, offset, top, half, quarter)])
                     self.assertEqual(group["timeout_minutes"], 180)
                     self.assertEqual(group["matrix_job"], "dragon-" + "ef"[offset >= 8])
         self.assertEqual(dragon_fixed_k_piece_harness(34, -153, 2, 0),
                          f"{DRAGON}::dragon_scale_fixed_k::w034::k153::e02::m0::check_scale_shortest")
         self.assertEqual(dragon_fixed_k_piece_harness(46, -92, 4, 1, 0),
                          f"{DRAGON}::dragon_scale_fixed_k::w046::k092::e04::m1::h0::check_scale_shortest")
+        self.assertEqual(dragon_fixed_k_piece_harness(46, -92, 4, 1, 1, 0),
+                         f"{DRAGON}::dragon_scale_fixed_k::w046::k092::e04::m1::h1::q0::check_scale_shortest")
 
     def test_dragon_unproved_pieces_run_nowhere(self):
         # Rulings s76 (c) and s85:  40 pieces in 12 pairs, one list for both platforms.
